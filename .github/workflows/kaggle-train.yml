@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install Kaggle CLI
-        run: python -m pip install kaggle
+        run: python -m pip install kaggle six
       - name: Prepare private Kaggle script
         run: |
           python - <<'PY'
