@@ -1,57 +1,74 @@
-"""Small CPU training demo that also runs locally."""
+﻿"""Train YOLOv8n for one epoch on the attached Kaggle COCO128 dataset."""
 
-import argparse
 import json
-import math
-import time
 from pathlib import Path
+import subprocess
+import sys
+import time
 
-import joblib
-from sklearn.datasets import load_iris
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score
-from sklearn.model_selection import train_test_split
+
+def find_dataset(input_root):
+    candidates = [
+        path.parent.parent
+        for path in input_root.rglob('images/train2017')
+        if path.is_dir() and any(path.glob('*.jpg'))
+        and any((path.parent.parent / 'labels/train2017').glob('*.txt'))
+    ]
+    if len(candidates) != 1:
+        raise RuntimeError(
+            f'Expected one extracted COCO128 dataset with images and YOLO labels '
+            f'under {input_root}, found {len(candidates)}. '
+            'Attach https://www.kaggle.com/datasets/ultralytics/coco128'
+        )
+    return candidates[0]
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--minutes', type=float, default=25)
-    args = parser.parse_args()
-    if not math.isfinite(args.minutes) or not 0 < args.minutes <= 30:
-        parser.error('--minutes must be greater than 0 and at most 30')
-    features, labels = load_iris(return_X_y=True)
-    x_train, x_test, y_train, y_test = train_test_split(
-        features, labels, test_size=0.2, random_state=42, stratify=labels
-    )
-    model = RandomForestClassifier(n_estimators=100, random_state=42)
     started = time.monotonic()
-    next_log = 0
-    rounds = 0
-    print(f'Starting CPU training for {args.minutes} minutes', flush=True)
-    while True:
-        model.fit(x_train, y_train)
-        rounds += 1
-        elapsed = time.monotonic() - started
-        if elapsed >= next_log:
-            print(f'Elapsed: {elapsed / 60:.1f} min; training rounds: {rounds}', flush=True)
-            next_log = elapsed + 60
-        if elapsed >= args.minutes * 60:
-            break
+    dataset = find_dataset(Path('/kaggle/input'))
+    # Install on Kaggle, not on the GitHub runner.
+    subprocess.run(
+        [sys.executable, '-m', 'pip', 'install', 'ultralytics>=8.3,<9'], check=True
+    )
+    import torch
+    import yaml
+    from ultralytics import YOLO
+    from ultralytics.utils import ROOT
+
+    if not torch.cuda.is_available():
+        raise RuntimeError('GPU unavailable. Enable Kaggle GPU and check account access/quota.')
+
+    output = Path('/kaggle/working')
+    config = yaml.safe_load((ROOT / 'cfg/datasets/coco128.yaml').read_text())
+    config['path'] = str(dataset)
+    config.pop('download', None)
+    data_yaml = output / 'data.yaml'
+    data_yaml.write_text(yaml.safe_dump(config))
+    print(f'Dataset: {dataset}; GPU: {torch.cuda.get_device_name(0)}', flush=True)
+
+    model = YOLO('yolov8n.pt')
+    model.train(
+        data=str(data_yaml), epochs=1, imgsz=640, batch=8, device=0,
+        workers=2, project=str(output / 'runs'), name='yolov8n-coco128',
+        exist_ok=True, seed=42, save=True, plots=True,
+    )
+    save_dir = Path(model.trainer.save_dir)
+    best = save_dir / 'weights/best.pt'
+    if not best.is_file():
+        raise RuntimeError(f'Training did not produce {best}')
     metrics = {
-        "accuracy": accuracy_score(y_test, model.predict(x_test)),
-        "train_samples": len(y_train),
-        "test_samples": len(y_test),
-        "requested_minutes": args.minutes,
-        "elapsed_seconds": time.monotonic() - started,
-        "training_rounds": rounds,
-        "completed": True,
+        'completed': True,
+        'model': 'yolov8n.pt',
+        'dataset': 'ultralytics/coco128',
+        'epochs': 1,
+        'elapsed_seconds': time.monotonic() - started,
+        'gpu': torch.cuda.get_device_name(0),
+        'best_weights': str(best),
+        'results_csv': str(save_dir / 'results.csv'),
     }
-    output = Path("/kaggle/working") if Path("/kaggle/working").exists() else Path("outputs")
-    output.mkdir(parents=True, exist_ok=True)
-    joblib.dump(model, output / "model.joblib")
-    (output / "metrics.json").write_text(json.dumps(metrics, indent=2))
-    print(json.dumps(metrics, indent=2))
+    (output / 'metrics.json').write_text(json.dumps(metrics, indent=2))
+    print(json.dumps(metrics, indent=2), flush=True)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

@@ -1,28 +1,36 @@
-"""Run a short version of the timeout experiment without waiting 25 minutes."""
+﻿"""Check dataset discovery without downloads or GPU packages."""
 
-import json
+import importlib.util
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
 
+spec = importlib.util.spec_from_file_location(
+    'train', Path(__file__).resolve().parents[1] / 'kaggle/train.py'
+)
+train = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(train)
 
-class TrainingTest(unittest.TestCase):
-    def test_short_run_writes_completed_artifacts(self):
-        script = Path(__file__).resolve().parents[1] / 'kaggle' / 'train.py'
+
+class DatasetTest(unittest.TestCase):
+    def test_nested_mount_and_missing_labels(self):
         with tempfile.TemporaryDirectory() as directory:
-            subprocess.run(
-                [sys.executable, str(script), '--minutes', '0.001'],
-                cwd=directory, check=True, timeout=120,
-            )
-            output = Path(directory) / 'outputs'
-            metrics = json.loads((output / 'metrics.json').read_text())
-            self.assertTrue(metrics['completed'])
-            self.assertGreaterEqual(metrics['elapsed_seconds'], 0.06)
-            self.assertGreaterEqual(metrics['training_rounds'], 1)
-            self.assertGreaterEqual(metrics['accuracy'], 0.8)
-            self.assertGreater((output / 'model.joblib').stat().st_size, 0)
+            root = Path(directory)
+            dataset = root / 'datasets/ultralytics/coco128/coco128'
+            images = dataset / 'images/train2017'
+            labels = dataset / 'labels/train2017'
+            images.mkdir(parents=True)
+            labels.mkdir(parents=True)
+            (images / 'example.jpg').touch()
+            with self.assertRaises(RuntimeError):
+                train.find_dataset(root)
+            (labels / 'example.txt').touch()
+            self.assertEqual(train.find_dataset(root), dataset)
+
+    def test_missing_dataset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(RuntimeError, 'found 0'):
+                train.find_dataset(Path(directory))
 
 
 if __name__ == '__main__':
