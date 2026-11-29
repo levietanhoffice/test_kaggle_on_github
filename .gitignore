@@ -1,0 +1,5 @@
+__pycache__/
+outputs/
+kaggle/kernel-metadata.json
+kaggle.json
+.venv/

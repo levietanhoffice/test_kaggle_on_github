@@ -1,0 +1,58 @@
+name: Train on Kaggle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kaggle-train
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      KAGGLE_USERNAME: ${{ vars.KAGGLE_USERNAME }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Kaggle CLI
+        run: python -m pip install kaggle
+      - name: Prepare private Kaggle script
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          username = os.environ.get('KAGGLE_USERNAME', '').strip()
+          if not username or not os.environ.get('KAGGLE_API_TOKEN'):
+              raise SystemExit('Set variable KAGGLE_USERNAME and secret KAGGLE_API_TOKEN in repository settings.')
+          metadata = {
+              'id': f'{username}/github-actions-training-demo',
+              'title': 'GitHub Actions Training Demo',
+              'code_file': 'train.py',
+              'language': 'python',
+              'kernel_type': 'script',
+              'is_private': True,
+              'enable_gpu': False,
+              'enable_internet': False,
+              'dataset_sources': [],
+              'competition_sources': [],
+              'kernel_sources': [],
+              'model_sources': [],
+          }
+          Path('kaggle/kernel-metadata.json').write_text(json.dumps(metadata, indent=2))
+          PY
+      - name: Submit training to Kaggle
+        run: |
+          kaggle kernels push -p kaggle
+          echo "### Training submitted to Kaggle" >> "$GITHUB_STEP_SUMMARY"
+          echo "View status, logs and output: https://www.kaggle.com/code/${KAGGLE_USERNAME}/github-actions-training-demo" >> "$GITHUB_STEP_SUMMARY"
+          echo "This workflow finishes after submission. Check Kaggle for the training result." >> "$GITHUB_STEP_SUMMARY"
